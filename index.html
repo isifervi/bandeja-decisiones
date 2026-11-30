@@ -59,8 +59,11 @@ legend{font-size:12px;color:var(--ink-mid);font-weight:600;text-transform:upperc
 .op .rec{display:inline-block;margin-left:6px;font-size:11px;font-weight:700;color:var(--btn-ink);background:var(--gold);border-radius:var(--r-pill);padding:1px 8px;vertical-align:1px}
 .sesgo{margin-top:8px;font-size:13px;color:var(--ink-mid)}
 .fuente{margin-top:4px;font-size:12px;color:var(--ink-mid)}
-textarea{width:100%;margin-top:10px;min-height:54px;border:1px solid var(--line-light);border-radius:var(--r-sm);padding:8px 10px;font:inherit;font-size:14px;color:var(--ink-dark);resize:vertical}
+textarea{width:100%;margin-top:10px;min-height:90px;max-height:60vh;border:1px solid var(--line-light);border-radius:var(--r-sm);padding:8px 10px;font:inherit;font-size:14px;color:var(--ink-dark);resize:vertical}
 textarea:focus{outline:3px solid var(--cyan);outline-offset:1px}
+.cuenta{margin:4px 2px 0;font-size:12px;color:var(--ink-mid);text-align:right}
+.cuenta.justo{color:#9A6B00;font-weight:600}
+.cuenta.pasado{color:#B42318;font-weight:700}
 .pie{position:fixed;left:0;right:0;bottom:0;background:var(--paper-card);border-top:1px solid var(--line-light);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
 button.enviar{width:100%;border:0;border-radius:13px;padding:14px;font:600 16px 'Outfit',sans-serif;color:var(--btn-ink);background:var(--gradBtn);cursor:pointer;
   box-shadow:0 18px 44px -18px rgba(32,201,151,.7)}
@@ -109,7 +112,7 @@ button.enviar:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
   var lista = document.getElementById('lista');
   var aviso = document.getElementById('aviso');
   var botonPagina = document.getElementById('enviar');
-  var datos = null, respuestas = {}, esEjemplo = false;
+  var datos = null, respuestas = {}, esEjemplo = false, avisoNotas = false, avisoPrevio = null;
 
   function el(tag, cls, texto){ var n=document.createElement(tag); if(cls) n.className=cls; if(texto!=null) n.textContent=texto; return n; }
   function mostrarAviso(t){ aviso.textContent = t; aviso.hidden = false; }
@@ -163,12 +166,31 @@ button.enviar:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
       t.appendChild(fs);
       t.appendChild(el('p','sesgo','Mi sesgo: ' + d.sesgo));
       t.appendChild(el('p','fuente','De: ' + d.fuente));
-      var nota = document.createElement('textarea'); nota.placeholder='Nota (opcional)'; nota.maxLength=280;
+      // Sin tope por nota (antes 280): todas las notas comparten el espacio de un envío de Telegram.
+      var nota = document.createElement('textarea'); nota.placeholder='Nota (opcional). Puedes escribir largo: el contador te dice cuánto queda para toda la bandeja.';
+      nota.rows = 3; nota.id = 'nota-'+d.id;
       nota.setAttribute('aria-label','Nota sobre: '+d.titulo);
-      nota.addEventListener('input', function(){ if(respuestas[d.id]){ respuestas[d.id].n = nota.value.trim(); actualizar(); } });
+      nota.addEventListener('input', function(){
+        crecer(nota);
+        if(respuestas[d.id]){ respuestas[d.id].n = nota.value.trim(); }
+        actualizar();
+      });
       t.appendChild(nota);
+      var cuenta = el('p','cuenta'); cuenta.id = 'cuenta-'+d.id; cuenta.setAttribute('aria-live','polite'); cuenta.hidden = true;
+      t.appendChild(cuenta);
       lista.appendChild(t);
     });
+  }
+
+  function crecer(area){ area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight + 2, window.innerHeight * 0.6) + 'px'; }
+
+  // Lo que ocuparían las notas escritas en tarjetas aún sin opción elegida, cuando se elija una.
+  function bytesNotasSinElegir(){
+    return datos.d.reduce(function(s, d){
+      if (respuestas[d.id]) { return s; }
+      var n = document.getElementById('nota-'+d.id); var v = n ? n.value.trim() : '';
+      return v ? s + bytes(JSON.stringify(v)) + 24 : s;
+    }, 0);
   }
 
   function elegir(id, op, tarjeta){
@@ -190,12 +212,31 @@ button.enviar:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
     document.getElementById('resumen').textContent = datos.f.split('-').reverse().join('/') + ' · ' + hechas + ' de ' + total + ' respondidas';
     document.getElementById('barra').style.width = (100*hechas/total) + '%';
     var texto = hechas ? 'Enviar ' + hechas + (hechas===1?' respuesta':' respuestas') : 'Elige al menos una respuesta';
-    var demasiado = bytes(carga()) > TOPE_BYTES;
+    var ocupado = bytes(carga());
+    var demasiado = ocupado > TOPE_BYTES;
+    var quedan = TOPE_BYTES - ocupado - bytesNotasSinElegir();
+    datos.d.forEach(function(d){
+      var n = document.getElementById('nota-'+d.id), c = document.getElementById('cuenta-'+d.id);
+      if (!n || !c) { return; }
+      var conTexto = n.value.trim().length > 0;
+      c.hidden = !conTexto;
+      if (!conTexto) { return; }
+      c.className = 'cuenta' + (quedan < 0 ? ' pasado' : quedan < 400 ? ' justo' : '');
+      c.textContent = quedan < 0
+        ? 'Te pasas en unos ' + (-quedan) + ' caracteres entre todas las notas. Acorta alguna.'
+        : 'Quedan unos ' + quedan + ' caracteres para las notas de toda la bandeja.';
+    });
     if (demasiado) { texto = 'Demasiado texto en las notas'; }
     botonPagina.textContent = texto; botonPagina.disabled = !hechas || demasiado;
     if (enTelegram) {
       if (hechas && !demasiado) { tg.MainButton.setText(texto); tg.MainButton.show(); } else { tg.MainButton.hide(); }
-      if (demasiado) { mostrarAviso('Las notas ocupan más de lo que Telegram deja enviar. Acórtalas para poder enviar.'); }
+    }
+    if (demasiado && !avisoNotas) {
+      avisoPrevio = aviso.hidden ? null : aviso.textContent;
+      mostrarAviso('Las notas ocupan más de lo que Telegram deja enviar de una vez. Acórtalas para poder enviar.'); avisoNotas = true;
+    } else if (!demasiado && avisoNotas) {
+      if (avisoPrevio) { mostrarAviso(avisoPrevio); } else { aviso.hidden = true; }
+      avisoNotas = false;
     }
   }
 
